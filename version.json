@@ -1,7 +1,7 @@
 {
-  "version": "3.3.1",
-  "tanggal": "2026-11-24",
+  "version": "3.4.0",
+  "tanggal": "2026-12-03",
   "catatan": [
-    "Catat AI kini memahami hasil ketik suara: satu kalimat panjang dipecah otomatis per barang"
+    "Uang kembalian wajib diisi saat warung dibuka; shift berikutnya bisa melihat angkanya, koreksi di Tutup Kas dengan alasan"
   ]
 }

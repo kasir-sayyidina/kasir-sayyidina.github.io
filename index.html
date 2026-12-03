@@ -248,8 +248,8 @@ tr.clk{cursor:pointer}tr.clk:hover td{background:#FFFAF0}
    ========================================================= */
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz6wd6gozLqPGeQ-6zmAtm-QaqWVVteYjbn-V0D16buIzEC16TXgncYFzQBl9R5MFE63w/exec';
 
-const APP_VERSION = '3.3.1';      // versi tampilan — naikkan bersama version.json setiap update
-const BACKEND_MINIMAL = '3.3.0';  // versi Code.gs minimal yang dibutuhkan
+const APP_VERSION = '3.4.0';      // versi tampilan — naikkan bersama version.json setiap update
+const BACKEND_MINIMAL = '3.4.0';  // versi Code.gs minimal yang dibutuhkan
 
 /* ===================== util ===================== */
 const $ = s => document.querySelector(s);
@@ -307,7 +307,7 @@ let loadingN = 0;
 function loading(on) { loadingN = Math.max(0, loadingN + (on ? 1 : -1)); let el = $('#ld'); if (loadingN > 0 && !el) { el = document.createElement('div'); el.id = 'ld'; el.className = 'loading'; el.innerHTML = '<div class="spin"></div>'; document.body.appendChild(el); } if (!loadingN && el) el.remove(); }
 
 /* ===================== server + offline ===================== */
-const ANTRE = ['penjualan.simpan', 'laci.keluar'];
+const ANTRE = ['penjualan.simpan', 'laci.keluar', 'kas.modal'];
 async function kirim(action, data) {
   const body = { action, pin: S.pin, nama: S.nama, device: DEVICE, data: data || {} };
   if (isDemo()) return window.DEMO_BACKEND(body);
@@ -599,7 +599,7 @@ async function doLogin(pin) {
   shell(); go(S.tab = 'kasir'); flush();
   S.versiBackend = d.versi || ''; S.shifts = d.shifts || []; S.kemasan = d.kemasan || []; S.qris = d.qris || ''; S.terlaris = d.terlaris || {}; S.osApp = d.onesignalAppId || '';
   if (S.role === 'manajer' && S.osApp && store.get('notif')) notifSiap().catch(() => {});
-  pemeriksaanAwal(d);
+  cekModal().then(() => pemeriksaanAwal(d));
   api('habis.data', {}, { silent: true, quiet: true }).then(h => { S.habisN = h.aktif.length; updHabisBadge(); }).catch(() => {});
 }
 function infoKasir(d) {
@@ -611,6 +611,7 @@ function infoKasir(d) {
   if (d.pesananN !== undefined) S.pesananN = d.pesananN || 0;
   if (d.itemLain) S.itemLain = d.itemLain;
   if (d.kemasan) S.kemasan = d.kemasan;
+  if (d.modalHari !== undefined) { S.modalHari = d.modalHari; S.modalTgl = d.tanggalServer || today(); }
 }
 function pilihPetugas(shiftNama) {
   return new Promise(res => {
@@ -628,6 +629,54 @@ function pilihPetugas(shiftNama) {
       pilih.has(n) ? pilih.delete(n) : pilih.add(n); b.classList.toggle('Sedikit', pilih.has(n)); vib(8);
     });
     const pm = m.querySelector('#pm'); if (pm) pm.onclick = done;
+  });
+}
+/* ===================== uang kembalian awal hari ===================== */
+/** Setelah memilih nama: bila uang kembalian hari ini belum diisi → wajib diisi dulu. Bila sudah → info sekali per shift (pegawai). */
+async function cekModal(segarkan) {
+  if (S.latihan || !S.role || (S.fitur && S.fitur.kasAwal === false)) return;   // saklar mati: diisi manajer saat tutup kas
+  if (!S.versiBackend || vNum(S.versiBackend) < vNum(BACKEND_MINIMAL)) return;    // Code.gs lama belum punya kas.modal
+  const t = today();
+  if (segarkan || S.modalTgl !== t) {
+    try { const k = await api('kas.ringkasan', { tanggal: t }, { silent: true, quiet: true });
+      S.modalHari = k.sudahTutup ? { nominal: k.kasAwal, nama: k.sudahTutup.petugas, jam: '', tutup: true } : (k.modalPagi || null); S.modalTgl = t; S.modalKemarin = k.modalKemarin || 0;
+    } catch (e) {}
+  }
+  const lokal = store.get('modalLokal');
+  const m = (S.modalTgl === t && S.modalHari) || (lokal && lokal.tgl === t ? lokal : null);
+  if (m) {
+    if (S.role === 'pegawai' && !m.tutup && store.get('modalLihat') !== kunciShift()) { store.set('modalLihat', kunciShift()); await infoModal(m); }
+    return;
+  }
+  await isiModal();
+}
+function isiModal() {
+  return new Promise(res => {
+    if ($('#mkm')) return res();
+    const m = modal(`<div id="mkm"></div><h3>Uang kembalian hari ini</h3><div class="muted" style="margin-bottom:12px">Hitung uang kembalian yang ada di laci sebelum mulai jualan. Isi 0 bila tidak ada. Bila nanti ternyata salah, bisa dikoreksi saat Tutup Kas.</div>
+      <input id="mk" inputmode="numeric" placeholder="${S.modalKemarin ? 'kemarin ' + rp(S.modalKemarin) : 'Rp'}" style="font-size:22px;text-align:right">
+      <button class="btn pri block" id="mks" style="margin-top:14px;padding:14px">Simpan &amp; mulai</button>`, null, { lock: true });
+    const inp = m.querySelector('#mk'); setTimeout(() => inp.focus(), 80);
+    m.querySelector('#mks').onclick = async () => {
+      if (inp.value.trim() === '') return toast('Isi uang kembalian dulu. Isi 0 bila tidak ada.', true);
+      const v = Math.round(num(inp.value)), t = today();
+      let r;
+      try { r = await api('kas.modal', { tanggal: t, nominal: v, oleh: S.nama }); }
+      catch (e) { if (/diisi oleh manajer/.test(String(e.message))) { m.remove(); return res(); } return; }
+      if (r && r.nominal !== undefined) { S.modalHari = r; S.modalTgl = t; if (r.nominal !== v) toast('Uang kembalian sudah diisi ' + r.nama + ': ' + rp(r.nominal) + '.'); }
+      else store.set('modalLokal', { tgl: t, nominal: v, nama: S.nama, jam: new Date().toTimeString().slice(0, 5) });
+      store.set('modalLihat', kunciShift());
+      if (!r || r.nominal === v) toast('Uang kembalian tersimpan ✓');
+      m.remove(); res();
+    };
+  });
+}
+function infoModal(x) {
+  return new Promise(res => {
+    const m = modal(`<h3>Uang kembalian hari ini</h3><div class="money big" style="font-size:28px;margin:6px 0">${rp(x.nominal)}</div>
+      <div class="muted">Diisi ${esc(x.nama || '-')}${x.jam ? ' jam ' + esc(x.jam) : ''}${x.dikoreksi ? ' · sudah dikoreksi' + (x.koreksiOleh ? ' oleh ' + esc(x.koreksiOleh) : '') : ''}. Bila angkanya salah, koreksi saat Tutup Kas.</div>
+      <button class="btn pri block" id="mio" style="margin-top:16px">OK</button>`, null, { lock: true });
+    m.querySelector('#mio').onclick = () => { m.remove(); res(); };
   });
 }
 function menuAkun() {
@@ -1235,10 +1284,12 @@ async function vTutup() {
   if (store.get('q', []).length) { await flush(); }
   let k; try { k = await api('kas.ringkasan', { tanggal: tgl }); } catch (e) { $('#tk').innerHTML = '<div class="warnbox">Tutup kas butuh koneksi internet.</div>'; return; }
   const st = k.sudahTutup;
+  const acuan = st || k.kasAwalTersimpan || k.modalPagi ? k.kasAwal : null;   // angka uang kembalian yang sudah tercatat
   $('#tk').innerHTML = `${st ? `<div class="card" style="background:#E9F5EC;border-color:#BFE3C9">✓ Sudah ditutup oleh <b>${esc(st.petugas)}</b> · selisih ${rp(st.selisih)}. Bisa diperbarui bila perlu.</div>` : ''}
    ${store.get('q', []).length ? '<div class="warnbox">Masih ada transaksi offline yang belum terkirim. Sambungkan internet dulu agar angka tepat.</div>' : ''}
    <div class="card">
-    <div class="between"><span>Modal kembalian<div class="muted">uang awal di laci hari ini${k.modalKemarin ? ' · kemarin ' + rp(k.modalKemarin) : ''}</div></span><input id="ka" inputmode="numeric" value="${st || k.kasAwalTersimpan || !F('kasAwal') ? k.kasAwal : ''}" placeholder="${k.modalKemarin || 0}" ${F('kasAwal') ? '' : 'readonly style="width:140px;text-align:right;background:#F3E9D8"'} style="width:140px;text-align:right"></div>
+    <div class="between"><span>Uang kembalian<div class="muted">${k.modalPagi ? 'diisi ' + esc(k.modalPagi.nama || '-') + (k.modalPagi.jam ? ' jam ' + esc(k.modalPagi.jam) : '') + (k.modalPagi.dikoreksi ? ' · dikoreksi' : '') : 'uang awal di laci hari ini' + (k.modalKemarin ? ' · kemarin ' + rp(k.modalKemarin) : '')}${S.role === 'manajer' && k.modalPagi && !st ? ' · <a href="#" id="kau">ubah</a>' : ''}</div></span><input id="ka" inputmode="numeric" value="${acuan !== null || !F('kasAwal') ? k.kasAwal : ''}" placeholder="${k.modalKemarin || 0}" ${F('kasAwal') ? '' : 'readonly style="width:140px;text-align:right;background:#F3E9D8"'} style="width:140px;text-align:right"></div>
+    <div id="kar" style="display:none;margin-top:8px"><label style="margin-top:0">Alasan koreksi uang kembalian${S.role === 'manajer' ? ' (opsional)' : ''}</label><input id="kma" placeholder="mis. salah hitung tadi pagi"></div>
     ${k.sisaKemarin ? `<div class="muted" style="margin-top:4px">Sisa di laci dari tutup kas kemarin: ${rp(k.sisaKemarin)} (ikut dihitung bila tidak diambil).</div>` : ''}
     <div class="between" style="margin-top:10px"><span>+ Penjualan tunai <span class="muted">(${k.jumlahTransaksi} trx)</span></span><b>${rp(k.tunai)}</b></div>
     <div class="between" style="margin-top:8px"><span>− Uang keluar laci</span><b>${rp(k.keluarLaci)}</b></div>
@@ -1260,11 +1311,16 @@ async function vTutup() {
     $('#ss').textContent = f == null ? '—' : rp(f - num($('#kd').value));
     return { sh, f, sl };
   };
+  const koreksi = () => F('kasAwal') && acuan !== null && $('#ka').value !== '' && num($('#ka').value) !== acuan;
+  $('#ka').addEventListener('input', () => { $('#kar').style.display = koreksi() ? '' : 'none'; });
+  if ($('#kau')) $('#kau').onclick = async e => { e.preventDefault(); const v = await ask('Ubah uang kembalian hari ini', 'Rp', String(k.kasAwal)); if (v === null || v === '') return;
+    try { await api('kas.modal', { tanggal: tgl, nominal: Math.round(num(v)), alasan: 'Diubah manajer', oleh: S.nama }); } catch (er) { return; } toast('Uang kembalian diubah ✓'); vTutup(); };
   ['#ka', '#kf', '#kd'].forEach(s => $(s).oninput = calc); calc();
   $('#ksv').onclick = async () => {
     if ($('#kf').value === '') return toast('Isi uang fisik dulu.', true);
-    if ($('#ka').value === '') return toast('Isi modal kembalian (uang awal di laci). Isi 0 bila tidak ada.', true);
-    try { await api('kas.tutup', { tanggal: tgl, kasAwal: num($('#ka').value), kasFisik: num($('#kf').value), diambil: num($('#kd').value), catatan: $('#kc').value, petugas: S.nama }); } catch (e) { return; }
+    if ($('#ka').value === '') return toast('Isi uang kembalian (uang awal di laci). Isi 0 bila tidak ada.', true);
+    if (koreksi() && S.role !== 'manajer' && !$('#kma').value.trim()) { $('#kma').focus(); return toast('Uang kembalian diubah. Tulis alasannya dulu.', true); }
+    try { await api('kas.tutup', { tanggal: tgl, kasAwal: num($('#ka').value), alasanModal: koreksi() ? $('#kma').value.trim() : '', kasFisik: num($('#kf').value), diambil: num($('#kd').value), catatan: $('#kc').value, petugas: S.nama }); } catch (e) { return; }
     let info = '';
     if (tgl === today()) { const th = tahanList(); if (th.length) { store.set(kTahan(), []); info = ` ${th.length} pesanan tertahan yang belum dibayar dibatalkan otomatis.`; } }
     toast('Tutup kas tersimpan ✓');
@@ -1272,7 +1328,7 @@ async function vTutup() {
     vTutup();
   };
   $('#kwa').onclick = () => { const c = calc();
-    shareWA(`*Tutup Kas ${S.warung}*\n${tglID(tgl, true)}\n\nModal kembalian: ${rp(num($('#ka').value))}\nPenjualan tunai: ${rp(k.tunai)} (${k.jumlahTransaksi} trx)\nPenjualan QRIS: ${rp(k.qris)}\nUang keluar laci: ${rp(k.keluarLaci)}${k.rincianKeluar.length ? '\n' + k.rincianKeluar.map(r => '  - ' + r.item + ' ' + rp(r.nominal)).join('\n') : ''}\nKas seharusnya: ${rp(c.sh)}\nUang fisik: ${c.f == null ? '-' : rp(c.f)}\nSelisih: ${c.sl == null ? '-' : rp(c.sl)}\nDiambil manajer: ${rp(num($('#kd').value))}\n\nTotal omzet: *${rp(k.tunai + k.qris)}*\nPetugas: ${S.nama}`); };
+    shareWA(`*Tutup Kas ${S.warung}*\n${tglID(tgl, true)}\n\nUang kembalian: ${rp(num($('#ka').value))}\nPenjualan tunai: ${rp(k.tunai)} (${k.jumlahTransaksi} trx)\nPenjualan QRIS: ${rp(k.qris)}\nUang keluar laci: ${rp(k.keluarLaci)}${k.rincianKeluar.length ? '\n' + k.rincianKeluar.map(r => '  - ' + r.item + ' ' + rp(r.nominal)).join('\n') : ''}\nKas seharusnya: ${rp(c.sh)}\nUang fisik: ${c.f == null ? '-' : rp(c.f)}\nSelisih: ${c.sl == null ? '-' : rp(c.sl)}\nDiambil manajer: ${rp(num($('#kd').value))}\n\nTotal omzet: *${rp(k.tunai + k.qris)}*\nPetugas: ${S.nama}`); };
 }
 
 /* ===================== CATAT (AI) ===================== */
@@ -2314,7 +2370,7 @@ async function vSaldo() {
    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn" id="spd">${ico('swap', 18)} Pindahkan uang</button><button class="btn" id="scc">Cocokkan saldo</button><button class="btn ${belum ? 'dark' : ''}" id="saw">Saldo awal</button></div>
    <h3>Mutasi 30 hari <small>${S.sld.dompet ? esc(S.sld.dompet) + ' · ketuk kartu lagi untuk semua' : 'ketuk kartu untuk menyaring'}</small></h3>
    <div class="card list">${d.mutasi.map(m => `<div class="li"><div style="min-width:0"><b>${esc(m.ket)}</b><div class="muted">${tglID(m.tanggal)} · ${esc(m.dompet)}</div></div><div style="text-align:right;white-space:nowrap"><b style="color:${m.masuk ? 'var(--ok)' : 'var(--bad)'}">${m.masuk ? '+' + rp(m.masuk) : '−' + rp(m.keluar)}</b>${m.id && !m.awal ? `<br><button class="btn sm ghost" data-mb="${m.id}" style="padding:2px 6px;font-size:12px">Batalkan</button>` : ''}</div></div>`).join('') || '<div class="muted">Belum ada mutasi.</div>'}</div>
-   <div class="muted">Laci = uang di laci kasir. Kas Warung = uang yang disetor/dipegang manajer (brankas). Rekening = uang QRIS dan transfer. Modal kembalian yang diisi pegawai saat tutup kas otomatis dihitung sebagai uang dari Kas Warung ke laci.</div>${kembali}`;
+   <div class="muted">Laci = uang di laci kasir. Kas Warung = uang yang disetor/dipegang manajer (brankas). Rekening = uang QRIS dan transfer. Uang kembalian yang diisi saat warung dibuka otomatis dihitung sebagai uang dari Kas Warung ke laci.</div>${kembali}`;
   $$('[data-dp]').forEach(c => c.onclick = () => { if (c.dataset.dp === 'Laci') return toast('Laci dihitung dari tutup kas harian.'); S.sld.dompet = S.sld.dompet === c.dataset.dp ? '' : c.dataset.dp; vSaldo(); });
   $$('[data-mb]').forEach(b => b.onclick = async () => { if (!await konfirmasi('Batalkan mutasi?', 'Saldo dihitung ulang tanpa catatan ini.', 'Batalkan')) return; try { await api('mutasi.batal', { id: b.dataset.mb }); } catch (e) { return; } vSaldo(); });
   const form = (judul, isi, kirim) => { const m = modal(`<h3>${judul}</h3>${isi}<button class="btn dark block" id="fs" style="margin-top:14px">Simpan</button>`); m.querySelector('#fs').onclick = async () => { if (await kirim(m) !== false) { m.remove(); vSaldo(); } }; return m; };
@@ -2349,7 +2405,7 @@ async function vPengaturan() {
     <div style="padding:10px 0;border-bottom:1px solid #F3EADB"><b style="font-size:14px">Memberi diskon</b><div class="seg" style="margin-top:8px">${[['ya', 'Boleh'], ['pin', 'Pakai PIN manajer'], ['tidak', 'Tidak boleh']].map(x => `<button data-dk="${x[0]}" class="${f.diskon === x[0] ? 'on' : ''}">${x[1]}</button>`).join('')}</div></div>
     ${sw('ubah', f.ubah, 'Mengubah transaksi hari ini', 'Bila mati, pegawai hanya bisa membatalkan')}
     ${sw('lihatTotal', f.lihatTotal, 'Melihat total penjualan hari ini', 'Di Riwayat transaksi tablet')}
-    ${sw('kasAwal', f.kasAwal, 'Mengisi modal kembalian', 'Uang awal di laci saat tutup kas')}</div>
+    ${sw('kasAwal', f.kasAwal, 'Mengisi uang kembalian', 'Wajib diisi saat warung dibuka; koreksi di Tutup Kas dengan alasan. Bila mati, diisi manajer.')}</div>
    <div class="grpt">Pembukuan</div><div class="card">
     ${sw('rutinKonfirmasi', f.rutinKonfirmasi, 'Biaya rutin perlu ditandai dibayar', 'Bila mati, langsung dianggap dibayar saat jatuh tempo')}
     <div class="between" style="padding:10px 0;border-bottom:1px solid #F3EADB"><div><b style="font-size:14px">Periode gajian mulai tanggal</b><div class="muted">1 = per bulan kalender</div></div><select id="gpm" style="width:92px">${Array.from({ length: 28 }, (_, i) => i + 1).map(n => `<option ${(g.periodeMulai || 1) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
@@ -2411,6 +2467,7 @@ async function cekGantiShift() {
   if (!perlu) return;
   await pilihPetugas(sk ? sk.nama : '');
   const pc = $('#petugas'); if (pc) pc.innerHTML = ico('user', 14) + ' ' + esc(S.nama);
+  await cekModal(true);
 }
 setInterval(cekGantiShift, 30000);
 
