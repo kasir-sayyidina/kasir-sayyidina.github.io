@@ -1,7 +1,7 @@
 {
-  "version": "3.4.0",
+  "version": "3.4.1",
   "tanggal": "2026-12-03",
   "catatan": [
-    "Uang kembalian wajib diisi saat warung dibuka; shift berikutnya bisa melihat angkanya, koreksi di Tutup Kas dengan alasan"
+    "Manajer boleh melewati isian uang kembalian di awal hari; pegawai tetap wajib"
   ]
 }

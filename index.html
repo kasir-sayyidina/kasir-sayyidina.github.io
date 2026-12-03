@@ -248,7 +248,7 @@ tr.clk{cursor:pointer}tr.clk:hover td{background:#FFFAF0}
    ========================================================= */
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz6wd6gozLqPGeQ-6zmAtm-QaqWVVteYjbn-V0D16buIzEC16TXgncYFzQBl9R5MFE63w/exec';
 
-const APP_VERSION = '3.4.0';      // versi tampilan — naikkan bersama version.json setiap update
+const APP_VERSION = '3.4.1';      // versi tampilan — naikkan bersama version.json setiap update
 const BACKEND_MINIMAL = '3.4.0';  // versi Code.gs minimal yang dibutuhkan
 
 /* ===================== util ===================== */
@@ -648,6 +648,7 @@ async function cekModal(segarkan) {
     if (S.role === 'pegawai' && !m.tutup && store.get('modalLihat') !== kunciShift()) { store.set('modalLihat', kunciShift()); await infoModal(m); }
     return;
   }
+  if (S.role === 'manajer' && store.get('modalLewat') === t) return;   // manajer sudah melewati hari ini
   await isiModal();
 }
 function isiModal() {
@@ -655,7 +656,9 @@ function isiModal() {
     if ($('#mkm')) return res();
     const m = modal(`<div id="mkm"></div><h3>Uang kembalian hari ini</h3><div class="muted" style="margin-bottom:12px">Hitung uang kembalian yang ada di laci sebelum mulai jualan. Isi 0 bila tidak ada. Bila nanti ternyata salah, bisa dikoreksi saat Tutup Kas.</div>
       <input id="mk" inputmode="numeric" placeholder="${S.modalKemarin ? 'kemarin ' + rp(S.modalKemarin) : 'Rp'}" style="font-size:22px;text-align:right">
-      <button class="btn pri block" id="mks" style="margin-top:14px;padding:14px">Simpan &amp; mulai</button>`, null, { lock: true });
+      <button class="btn pri block" id="mks" style="margin-top:14px;padding:14px">Simpan &amp; mulai</button>
+      ${S.role === 'manajer' ? '<button class="btn block" id="mkl" style="margin-top:10px">Lewati</button><div class="muted" style="margin-top:6px;text-align:center">Bila dilewati, pegawai pertama yang masuk akan diminta mengisi.</div>' : ''}`, null, { lock: true });
+    const lw = m.querySelector('#mkl'); if (lw) lw.onclick = () => { store.set('modalLewat', today()); m.remove(); res(); };
     const inp = m.querySelector('#mk'); setTimeout(() => inp.focus(), 80);
     m.querySelector('#mks').onclick = async () => {
       if (inp.value.trim() === '') return toast('Isi uang kembalian dulu. Isi 0 bila tidak ada.', true);
@@ -1288,7 +1291,7 @@ async function vTutup() {
   $('#tk').innerHTML = `${st ? `<div class="card" style="background:#E9F5EC;border-color:#BFE3C9">✓ Sudah ditutup oleh <b>${esc(st.petugas)}</b> · selisih ${rp(st.selisih)}. Bisa diperbarui bila perlu.</div>` : ''}
    ${store.get('q', []).length ? '<div class="warnbox">Masih ada transaksi offline yang belum terkirim. Sambungkan internet dulu agar angka tepat.</div>' : ''}
    <div class="card">
-    <div class="between"><span>Uang kembalian<div class="muted">${k.modalPagi ? 'diisi ' + esc(k.modalPagi.nama || '-') + (k.modalPagi.jam ? ' jam ' + esc(k.modalPagi.jam) : '') + (k.modalPagi.dikoreksi ? ' · dikoreksi' : '') : 'uang awal di laci hari ini' + (k.modalKemarin ? ' · kemarin ' + rp(k.modalKemarin) : '')}${S.role === 'manajer' && k.modalPagi && !st ? ' · <a href="#" id="kau">ubah</a>' : ''}</div></span><input id="ka" inputmode="numeric" value="${acuan !== null || !F('kasAwal') ? k.kasAwal : ''}" placeholder="${k.modalKemarin || 0}" ${F('kasAwal') ? '' : 'readonly style="width:140px;text-align:right;background:#F3E9D8"'} style="width:140px;text-align:right"></div>
+    <div class="between"><span>Uang kembalian<div class="muted">${k.modalPagi ? 'diisi ' + esc(k.modalPagi.nama || '-') + (k.modalPagi.jam ? ' jam ' + esc(k.modalPagi.jam) : '') + (k.modalPagi.dikoreksi ? ' · dikoreksi' : '') : 'uang awal di laci hari ini' + (k.modalKemarin ? ' · kemarin ' + rp(k.modalKemarin) : '')}${S.role === 'manajer' && !st ? ' · <a href="#" id="kau">' + (k.modalPagi ? 'ubah' : 'isi') + '</a>' : ''}</div></span><input id="ka" inputmode="numeric" value="${acuan !== null || !F('kasAwal') ? k.kasAwal : ''}" placeholder="${k.modalKemarin || 0}" ${F('kasAwal') ? '' : 'readonly style="width:140px;text-align:right;background:#F3E9D8"'} style="width:140px;text-align:right"></div>
     <div id="kar" style="display:none;margin-top:8px"><label style="margin-top:0">Alasan koreksi uang kembalian${S.role === 'manajer' ? ' (opsional)' : ''}</label><input id="kma" placeholder="mis. salah hitung tadi pagi"></div>
     ${k.sisaKemarin ? `<div class="muted" style="margin-top:4px">Sisa di laci dari tutup kas kemarin: ${rp(k.sisaKemarin)} (ikut dihitung bila tidak diambil).</div>` : ''}
     <div class="between" style="margin-top:10px"><span>+ Penjualan tunai <span class="muted">(${k.jumlahTransaksi} trx)</span></span><b>${rp(k.tunai)}</b></div>
@@ -1313,8 +1316,8 @@ async function vTutup() {
   };
   const koreksi = () => F('kasAwal') && acuan !== null && $('#ka').value !== '' && num($('#ka').value) !== acuan;
   $('#ka').addEventListener('input', () => { $('#kar').style.display = koreksi() ? '' : 'none'; });
-  if ($('#kau')) $('#kau').onclick = async e => { e.preventDefault(); const v = await ask('Ubah uang kembalian hari ini', 'Rp', String(k.kasAwal)); if (v === null || v === '') return;
-    try { await api('kas.modal', { tanggal: tgl, nominal: Math.round(num(v)), alasan: 'Diubah manajer', oleh: S.nama }); } catch (er) { return; } toast('Uang kembalian diubah ✓'); vTutup(); };
+  if ($('#kau')) $('#kau').onclick = async e => { e.preventDefault(); const v = await ask((k.modalPagi ? 'Ubah' : 'Isi') + ' uang kembalian hari ini', 'Rp', k.modalPagi ? String(k.kasAwal) : ''); if (v === null || v === '') return;
+    try { await api('kas.modal', { tanggal: tgl, nominal: Math.round(num(v)), alasan: k.modalPagi ? 'Diubah manajer' : '', oleh: S.nama }); } catch (er) { return; } toast('Uang kembalian diubah ✓'); vTutup(); };
   ['#ka', '#kf', '#kd'].forEach(s => $(s).oninput = calc); calc();
   $('#ksv').onclick = async () => {
     if ($('#kf').value === '') return toast('Isi uang fisik dulu.', true);
